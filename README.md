@@ -25,9 +25,9 @@ Found a bug or have an idea? [Open an issue on GitHub](https://github.com/Steven
 
 | Piece | Repository | What it is |
 |---|---|---|
-| **BMX** | gmod/gmod-bmx | The vehicle mod (Workshop 3814420080). Bikes, physics, tricks, combos, park pieces, cameras, replays. Works on any gamemode. |
-| **BMX (Mode)** | gmod/gmod-bmx-mode (this) | The gamemode. |
-| **petopia_bmx_fall** | gmod/petopia_bmx_fall | The map: an original BSP of the park, plus its city. |
+| **BMX** | [gmod-bmx](https://github.com/StevenNaliwajka/gmod-bmx) | The vehicle mod (Workshop 3814420080). Bikes, physics, tricks, combos, park pieces, cameras, replays. Works on any gamemode. |
+| **BMX (Mode)** | [gmod-bmx-mode](https://github.com/StevenNaliwajka/gmod-bmx-mode) (this) | The gamemode. |
+| **petopia_bmx_fall** | [petopia_bmx_fall](https://github.com/StevenNaliwajka/petopia_bmx_fall) | The map: an original BSP of the park, plus its city. |
 
 This gamemode **needs the BMX addon** (1.1.0 or later) and uses only its
 public API: the `BMX_*` hooks, `BMX.Settings`, `BMX.AddPrivilege`,
@@ -42,17 +42,27 @@ gamemodes/bmx/bmx.txt                       the gamemode's manifest (base sandbo
 gamemodes/bmx/gamemode/shared.lua           GM table, DeriveGamemode, the file lists
 gamemodes/bmx/gamemode/init.lua, cl_init.lua
 gamemodes/bmx/gamemode/sh_settings.lua      its rows in the addon's Options > BMX, and "BMX - Bot"
-gamemodes/bmx/gamemode/sv_games.lua         games/skate.lua, attack.lua, mambo.lua
+gamemodes/bmx/gamemode/sv_games.lua         the game runner; the games themselves are in games/
+gamemodes/bmx/gamemode/games/               skate.lua (SKATE), attack.lua (Trick Attack), mambo.lua (Combo Mambo)
 gamemodes/bmx/gamemode/sv_scores.lua        personal bests, saved to data/bmx/scores/<map>.json
 gamemodes/bmx/gamemode/sv_bot.lua           the trick bot
 gamemodes/bmx/gamemode/sv_board_bot.lua     ...its skateboard tricks (when the addon has the skateboard)
+gamemodes/bmx/gamemode/sv_botnav.lua        ...routed on the navmesh (the addon's bmx_nav_build)
+gamemodes/bmx/gamemode/sv_botmap.lua        ...riding the map as it is: its ramps and ledges, found once per map
+gamemodes/bmx/gamemode/sv_botavatar.lua     ...its picture (bmx_bot_avatar); cl_botavatar.lua draws it
 gamemodes/bmx/gamemode/sv_autoride.lua      the addon's auto ride (O), driven by the bot's brain
+gamemodes/bmx/gamemode/sv_tidy.lua          clears away what players spawned and left alone
 gamemodes/bmx/gamemode/sv_test_cases.lua    the bot's cases in the addon's headless suite (bmx_test bot_*)
 gamemodes/bmx/gamemode/cl_games.lua, cl_scores.lua
 gamemodes/bmx/entities/entities/bmx_leaderboard/
 ```
 
 ## Running it
+
+First the BMX addon: subscribe to
+[BMX on the Workshop](https://steamcommunity.com/sharedfiles/filedetails/?id=3814420080)
+(item 3814420080; a server adds it to its `host_workshop_collection`), or clone
+<https://github.com/StevenNaliwajka/gmod-bmx> into `garrysmod/addons/gmod-bmx`.
 
 On a server with the BMX addon installed, put this repository's `gamemodes/bmx`
 into `garrysmod/gamemodes/` (or the whole repository into `garrysmod/addons/`)
@@ -65,7 +75,12 @@ the BMX addon from the Workshop.
 
 runs this repository's tests on the BMX addon's offline harness: the addon's
 GMod shim boots the real addon, then this gamemode on top. It finds the addon
-at `$BMX_ADDON`, else `../gmod-bmx`, else `tests/.addon`. The bot's real-server
+at `$BMX_ADDON`, else `../gmod-bmx`, else `tests/.addon`, so clone the addon
+beside this repository first:
+
+    git clone https://github.com/StevenNaliwajka/gmod-bmx ../gmod-bmx
+
+ The bot's real-server
 cases run with the addon's headless suite (`bmx_test bot_*`) on a server where
 this gamemode is on.
 
@@ -145,3 +160,7 @@ it can ride straight into, along the park's axes where it can.
 (or a material path). Every scoreboard draws it over the bot's blank Steam
 avatar, and a card with it pops up as the bot joins. Like the model, the
 picture is not part of this gamemode: host one and point the setting at it.
+
+## License
+
+MIT (see [LICENSE](LICENSE)).
