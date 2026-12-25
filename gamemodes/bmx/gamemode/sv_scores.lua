@@ -3,13 +3,16 @@
 
     PERSONAL BESTS AND THE LEADERBOARD. Scoring already existed (points, combos)
     and then threw every number away the moment the combo banked. This keeps the
-    ones worth coming back for, per player, per map, per bike:
+    ones worth coming back for, per player, per map, per vehicle (the worn ones,
+    the skates, included):
 
         combo    the biggest banked combo (points, bonus included)
         trick    the biggest single trick
         grind    the longest grind (seconds)
         manual   the longest wheelie or stoppie (seconds)
         air      the biggest air under a scored landing (seconds)
+        time     the fastest run of a time-trial course (seconds). THE ONE THAT IS
+                 BETTER LOWER (S.Lower), and kept per course: see S.Key.
 
     WHERE IT HEARS ABOUT THEM. From the PUBLIC hooks (docs/MODDING.md), not from
     the bike's internals: BMX_TrickLanded and BMX_ComboBanked. That is on
@@ -44,12 +47,14 @@ util.AddNetworkString("bmx_newbest")
 util.AddNetworkString("bmx_scores_req")
 util.AddNetworkString("bmx_scores")
 
-S.Stats  = { "combo", "trick", "grind", "manual", "air" }
+-- The wire carries an index into this list in three bits: add to the end, seven at most.
+S.Stats  = { "combo", "trick", "grind", "manual", "air", "time" }
 S.Labels = { combo = "Best combo", trick = "Best trick", grind = "Longest grind",
-             manual = "Longest manual", air = "Biggest air" }
+             manual = "Longest manual", air = "Biggest air", time = "Fastest time" }
 -- Points, or seconds. The wire and the file keep the raw number; this is how
 -- the HUD, the panel and the sign print it.
-S.Units  = { combo = "pts", trick = "pts", grind = "s", manual = "s", air = "s" }
+S.Units  = { combo = "pts", trick = "pts", grind = "s", manual = "s", air = "s", time = "s" }
+S.Lower  = { time = true }        -- the smaller number wins
 S.TopN      = 10
 S.SaveEvery = 30           -- seconds between writes, at most
 S.CarryGrace = 3           -- seconds a bike stays "carried" after the physgun lets go
@@ -60,7 +65,24 @@ S.data    = S.data or { bikes = {} }
 S.session = S.session or {}    -- [sid][bikeId][stat] = best since this server started
 S.dirty   = false
 
-local isTime = { grind = true, manual = true, air = true }
+local isTime = { grind = true, manual = true, air = true, time = true }
+
+-- Is `a` the better of the two at this stat? The one place that knows which way is up.
+local function better(stat, a, b)
+    if S.Lower[stat] then return a < b end
+    return a > b
+end
+
+-- What a stat is filed under. A time is a time ON A COURSE, and two courses have nothing
+-- to say to each other, so each has its own table: "time@hill". Asked for without a
+-- course it is the one being played on this map (sv_trial.lua).
+function S.Course()
+    local c = BMX.Trial and BMX.Trial.Current and BMX.Trial.Current()
+    return c and c.name or ""
+end
+function S.Key(stat, course)
+    return stat == "time" and "time@" .. (course or S.Course()) or stat
+end
 
 local function round(stat, v)
     if isTime[stat] then return math.floor(v * 100 + 0.5) / 100 end
@@ -150,43 +172,44 @@ local function list(bikeId, stat, create)
     return l
 end
 
-local function sorted(l)
+local function sorted(l, stat)
     table.sort(l, function(a, b)
-        if a.v ~= b.v then return a.v > b.v end
+        if a.v ~= b.v then return better(stat, a.v, b.v) end
         return tostring(a.sid) < tostring(b.sid)    -- a tie is stable, not a coin flip
     end)
 end
 
 -- A player's best for a stat on a bike: the saved one if they are in the
--- table, and the session's, whichever is better. nil if they have none.
-function S.Personal(ply, stat, bikeId)
-    local sid = sidOf(ply)
-    local best = ((S.session[sid] or {})[bikeId] or {})[stat]
-    local l = list(bikeId, stat)
+-- table, and the session's, whichever is better. nil if they have none. `course` is for
+-- "time" only (nil = the one being played), here and in Record and Top.
+function S.Personal(ply, stat, bikeId, course)
+    local sid, key = sidOf(ply), S.Key(stat, course)
+    local best = ((S.session[sid] or {})[bikeId] or {})[key]
+    local l = list(bikeId, key)
     if l then
         for _, e in ipairs(l) do
-            if e.sid == sid and (not best or e.v > best) then best = e.v end
+            if e.sid == sid and (not best or better(stat, e.v, best)) then best = e.v end
         end
     end
     return best
 end
 
 -- Record a value. Returns true if it beat the player's own best (a "NEW BEST").
-function S.Record(ply, bikeId, stat, v)
+function S.Record(ply, bikeId, stat, v, course)
     if not IsValid(ply) or type(v) ~= "number" or v ~= v then return false end
     v = round(stat, v)
     if v <= 0 then return false end
 
-    local before = S.Personal(ply, stat, bikeId)
-    local isNew = before == nil or v > before
+    local before = S.Personal(ply, stat, bikeId, course)
+    local isNew = before == nil or better(stat, v, before)
     if not isNew then return false end
 
-    local sid = sidOf(ply)
+    local sid, key = sidOf(ply), S.Key(stat, course)
     S.session[sid] = S.session[sid] or {}
     S.session[sid][bikeId] = S.session[sid][bikeId] or {}
-    S.session[sid][bikeId][stat] = v
+    S.session[sid][bikeId][key] = v
 
-    local l = list(bikeId, stat, true)
+    local l = list(bikeId, key, true)
     local mine
     for _, e in ipairs(l) do if e.sid == sid then mine = e break end end
     if mine then
@@ -194,7 +217,7 @@ function S.Record(ply, bikeId, stat, v)
     else
         l[#l + 1] = { sid = sid, name = ply:Nick(), v = v }
     end
-    sorted(l)
+    sorted(l, stat)
     while #l > S.TopN do table.remove(l) end
     S.dirty = true
 
@@ -202,23 +225,35 @@ function S.Record(ply, bikeId, stat, v)
     return true
 end
 
+-- A course is gone, or has other gates now: so are the times ridden on it.
+function S.Forget(course)
+    local key = S.Key("time", course)
+    for _, perBike in pairs(S.data.bikes) do
+        if perBike[key] then perBike[key], S.dirty = nil, true end
+    end
+    for _, bikes in pairs(S.session) do
+        for _, perBike in pairs(bikes) do perBike[key] = nil end
+    end
+end
+
 -- The table for a stat. bikeId nil = every bike, each player once at their best.
-function S.Top(stat, bikeId)
+function S.Top(stat, bikeId, course)
+    local key = S.Key(stat, course)
     if bikeId and bikeId ~= "" then
         local out = {}
-        for i, e in ipairs(list(bikeId, stat) or {}) do out[i] = e end
+        for i, e in ipairs(list(bikeId, key) or {}) do out[i] = e end
         return out
     end
     local best = {}
     for _, perBike in pairs(S.data.bikes) do
-        for _, e in ipairs(perBike[stat] or {}) do
+        for _, e in ipairs(perBike[key] or {}) do
             local cur = best[e.sid]
-            if not cur or e.v > cur.v then best[e.sid] = e end
+            if not cur or better(stat, e.v, cur.v) then best[e.sid] = e end
         end
     end
     local out = {}
     for _, e in pairs(best) do out[#out + 1] = e end
-    sorted(out)
+    sorted(out, stat)
     while #out > S.TopN do table.remove(out) end
     return out
 end
@@ -226,8 +261,18 @@ end
 --------------------------------------------------------------------------
 -- Listening: the public hooks, and nothing else
 --------------------------------------------------------------------------
-local function bikeIdOf(bike)
-    return (IsValid(bike) and bike.BikeID) or "stock"
+-- WHAT THE TRICK WAS DONE ON: the entity to ask S.Counts about, and the id its
+-- score is filed under. `bike` is what the hook handed over, or nil where a hook has
+-- none (BMX_ComboBanked). A worn vehicle (the skates) has no entity: the addon hands
+-- over the PLAYER, who has no BikeID, so every skate trick used to be filed as a
+-- stock BMX one. What is worn is asked first, because a player getting on a bike has
+-- both for a moment, and the chain banked in that moment is the skates'.
+function S.VehicleOf(ply, bike)
+    if IsValid(bike) and bike.BikeID then return bike, bike.BikeID end
+    local worn = BMX.Worn and BMX.Worn.Of and BMX.Worn.Of(ply)
+    if worn then return ply, worn.id end
+    if not IsValid(bike) and IsValid(ply) and IsValid(ply.BMXBike) then bike = ply.BMXBike end
+    return bike, (IsValid(bike) and bike.BikeID) or "stock"
 end
 
 local function celebrate(ply, stat, v)
@@ -239,27 +284,31 @@ local function celebrate(ply, stat, v)
     net.Send(ply)
 end
 
-local function note(ply, bike, stat, v)
-    if S.Record(ply, bikeIdOf(bike), stat, v) then
+local function note(ply, id, stat, v, course)
+    if S.Record(ply, id, stat, v, course) then
         celebrate(ply, stat, round(stat, v))
+        return true
     end
+    return false
 end
+S.Note = note            -- a value from something that has no public hook (a time trial's)
 
 -- Scoring off (bmx_scoring 0) never reaches here: the tricks do not fire.
 hook.Add("BMX_TrickLanded", "BMX.Scores", function(ply, trick, points, bike)
     if not S.Counts(ply, bike) then return end
-    note(ply, bike, "trick", points)
+    local _, id = S.VehicleOf(ply, bike)
+    note(ply, id, "trick", points)
     -- The extra fields the scoring puts on a trick: how long it was held, how
     -- long it was on a rail, how long the bike was up. Absent = not that kind.
-    if trick.held  then note(ply, bike, "manual", trick.held) end
-    if trick.grind then note(ply, bike, "grind", trick.grind) end
-    if trick.air and trick.air > 0 then note(ply, bike, "air", trick.air) end
+    if trick.held  then note(ply, id, "manual", trick.held) end
+    if trick.grind then note(ply, id, "grind", trick.grind) end
+    if trick.air and trick.air > 0 then note(ply, id, "air", trick.air) end
 end)
 
 hook.Add("BMX_ComboBanked", "BMX.Scores", function(ply, chain, total)
-    local bike = IsValid(ply) and ply.BMXBike or nil
+    local bike, id = S.VehicleOf(ply)
     if not S.Counts(ply, bike) then return end
-    note(ply, bike, "combo", total)
+    note(ply, id, "combo", total)
 end)
 
 --------------------------------------------------------------------------
@@ -273,9 +322,11 @@ hook.Add("ShutDown", "BMX.Scores.Save", function() S.Save() end)
 -- the top ten of every stat plus its own bests. Rate-limited per player,
 -- because a sign on every client asks, and a client can ask in a loop.
 --------------------------------------------------------------------------
-local function send(ply, bikeId)
+-- `asked`: what the client called it, when that is not what it gets (below).
+local function send(ply, bikeId, asked)
     net.Start("bmx_scores")
-        net.WriteString(bikeId or "")
+        net.WriteString(asked or bikeId or "")
+        net.WriteString(S.Course())          -- which course the times are for, "" = none here
         for _, stat in ipairs(S.Stats) do
             local top = S.Top(stat, bikeId)
             net.WriteUInt(#top, 4)
@@ -284,18 +335,19 @@ local function send(ply, bikeId)
                 net.WriteFloat(e.v)
                 net.WriteBool(e.sid == sidOf(ply))
             end
-            local mine = 0
+            local mine
+            local function mind(v)
+                if v and (not mine or better(stat, v, mine)) then mine = v end
+            end
             if bikeId and bikeId ~= "" then
-                mine = S.Personal(ply, stat, bikeId) or 0
+                mind(S.Personal(ply, stat, bikeId))
             else
                 for id in pairs(S.data.bikes) do
-                    mine = math.max(mine, S.Personal(ply, stat, id) or 0)
+                    mind(S.Personal(ply, stat, id))
                 end
-                for _, perBike in pairs(S.session[sidOf(ply)] or {}) do
-                    mine = math.max(mine, perBike[stat] or 0)
-                end
+                for _, perBike in pairs(S.session[sidOf(ply)] or {}) do mind(perBike[S.Key(stat)]) end
             end
-            net.WriteFloat(mine)
+            net.WriteFloat(mine or 0)        -- 0 = none
         end
     net.Send(ply)
 end
@@ -305,17 +357,18 @@ net.Receive("bmx_scores_req", function(_, ply)
     if not IsValid(ply) then return end
     if CurTime() < (ply.BMXScoresNext or 0) then return end
     ply.BMXScoresNext = CurTime() + 1
-    local id = net.ReadString()
-    if id ~= "" and not BMX.Bikes[id] then id = "" end
-    send(ply, id)
+    -- A vehicle this server does not have (a sign from a dupe, an addon taken off) gets
+    -- the every-vehicle table, under the name it was asked for by: the client keeps a
+    -- table per name, and one that never came back would be asked for every second.
+    local asked = string.sub(net.ReadString(), 1, 64)
+    send(ply, BMX.Bikes[asked] and asked or "", asked)
 end)
 
 concommand.Add("bmx_scores_reset", function(ply)
     if IsValid(ply) and not ply:IsSuperAdmin() then return end
     S.data, S.session = { bikes = {} }, {}
     S.Save(true)
-    local m = "[BMX] scores for " .. tostring(game.GetMap()) .. " cleared"
-    if IsValid(ply) then ply:ChatPrint(m) else print(m) end
+    BMX.Tell(ply, "scores for %s cleared", tostring(game.GetMap()))
 end)
 
 S.Load()

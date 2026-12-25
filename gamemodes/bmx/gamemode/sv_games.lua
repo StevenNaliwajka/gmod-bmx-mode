@@ -9,10 +9,19 @@
         running  the game's own rules
         done     the result is shown for a few seconds, then the slot is free
 
-        bmx_game_start skate|attack|mambo [bot]
+        bmx_game_start skate|attack|mambo|trial [bot | <course>]
                       open a lobby and join it. Run it again as the host to
-                      begin early. "bot" seats the trick bot (SKATE only).
+                      begin early. "bot" seats the trick bot (SKATE only); a time
+                      trial takes the course to ride (sv_trial.lua).
         bmx_game_join   bmx_game_leave   bmx_game_status
+
+    The same from chat (sh_games.lua says which words): /games, /skate, /attack,
+    /mambo, /join, /leave. Both doors call one set of functions (G.Cmd*), so what
+    a command refuses, chat refuses.
+
+    THE WHOLE SERVER IS TOLD (G.Announce) that a lobby is open and what to type,
+    that a game began and who won; what goes on inside a game is said to its
+    players only (Base:Say).
 
     ONE GAME AT A TIME PER SERVER. It is a deliberate limit, not an oversight:
     two games would need two sets of "who is playing", and the HUD, the chat
@@ -20,9 +29,10 @@
     tournament runs one after the other, and BMX_GameEnded is there to chain.
 
     HOW A GAME HEARS ABOUT TRICKS. The same PUBLIC hooks the leaderboard uses
-    (BMX_TrickLanded, BMX_ComboBanked) plus BMX_Crash for a bail. Nothing in a
-    game reads a bike's internals, so every game works for every vehicle the
-    registry will ever hold (G22), and a gamemode can run its own.
+    (BMX_TrickLanded, BMX_ComboBanked) plus BMX_Crashed (a bike) and
+    BMX_WornBailed (the skates) for a bail. Nothing in a game reads a bike's
+    internals, so every game works for every vehicle the registry will ever hold
+    (G22), and a gamemode can run its own.
 
     WHAT COUNTS. The same rule as the scores (BMX.Scores.Counts): no bots, no
     noclip, no physgun-carried bikes. The one exception is a bot the GAME has
@@ -41,10 +51,11 @@ local G = BMX.Games
 
 util.AddNetworkString("bmx_game")
 
-G.defs    = G.defs or {}     -- id -> definition { name, min, max, lateJoin, new }
+G.defs    = G.defs or {}     -- id -> definition { name, about, min, max, lateJoin, methods }
 G.active  = nil
 G.LobbyTime  = 20            -- seconds a lobby waits before it begins (or gives up)
 G.DoneTime   = 8             -- seconds a result stays on screen
+G.AnnounceEvery = 15         -- seconds between two games told to the whole server
 
 local adminOnly = CreateConVar("bmx_games_admin_only", "0", bit.bor(FCVAR_ARCHIVE, FCVAR_NOTIFY, FCVAR_REPLICATED),
     "BMX: 1 = only admins may start a game (bmx_game_start); anyone may still join.")
@@ -56,10 +67,22 @@ local Base = {}
 Base.__index = Base
 G.Base = Base
 
-function Base:Say(msg)
+-- A chat line to the game's players: English with %s and %d in it, and the values, each
+-- reader's language at their end (the addon's BMX.Tell). A value that is a word of ours and
+-- not a name goes as BMX.T(word).
+function Base:Say(pattern, ...)
+    local to = {}
     for _, p in ipairs(self.players) do
-        if IsValid(p) and not p:IsBot() then p:ChatPrint("[BMX " .. self.name .. "] " .. msg) end
+        if IsValid(p) and not p:IsBot() then to[#to + 1] = p end
     end
+    BMX.TellAs("BMX " .. self.name, to, pattern, ...)
+end
+
+-- The line under the panel's title. `msg` is English, for whoever reads it here; the panel
+-- gets what it was made of as well. (A game may also set `msg` itself.)
+function Base:SetMsg(pattern, ...)
+    self.msg, self.msgParts = BMXMode.Line(pattern, ...)
+    self.msgOf = self.msg
 end
 
 function Base:Has(ply)
@@ -68,12 +91,12 @@ function Base:Has(ply)
 end
 
 function Base:Join(ply)
-    if self.state == "done" then return false, "that game is over" end
-    if self.state == "running" and not self.def.lateJoin then return false, "it has already started" end
-    if self:Has(ply) then return false, "you are already in it" end
-    if #self.players >= self.def.max then return false, "it is full" end
+    if self.state == "done" then return false, BMX.L("that game is over") end
+    if self.state == "running" and not self.def.lateJoin then return false, BMX.L("it has already started") end
+    if self:Has(ply) then return false, BMX.L("you are already in it") end
+    if #self.players >= self.def.max then return false, BMX.L("it is full") end
     self.players[#self.players + 1] = ply
-    self:Say(ply:Nick() .. " joined (" .. #self.players .. ")")
+    self:Say("%s joined (%d)", ply:Nick(), #self.players)
     if self.OnJoin then self:OnJoin(ply) end
     self.dirty = true
     return true
@@ -83,7 +106,7 @@ function Base:Leave(ply)
     for i, p in ipairs(self.players) do
         if p == ply then
             table.remove(self.players, i)
-            if self.state ~= "done" then self:Say(ply:Nick() .. " left") end
+            if self.state ~= "done" then self:Say("%s left", ply:Nick()) end
             if self.OnLeave then self:OnLeave(ply, i) end
             self.dirty = true
             return true
@@ -98,18 +121,24 @@ function Base:Finish(result)
     self.state, self.doneAt, self.result = "done", CurTime(), result or {}
     self.dirty = true
     local w = self.result.winner
-    self:Say(IsValid(w) and (w:Nick() .. " wins!") or "game over")
+    if IsValid(w) then
+        self:Say("%s wins!", w:Nick())
+        G.Announce(self, "%s won %s.", w:Nick(), BMX.T(self.name))
+    else
+        self:Say("game over")
+    end
     hook.Run("BMX_GameEnded", self, self.result)
 end
 
 function Base:Begin()
-    if self.state ~= "lobby" then return false, "it is not in the lobby" end
+    if self.state ~= "lobby" then return false, BMX.L("it is not in the lobby") end
     if #self.players < self.def.min then
-        return false, "needs " .. self.def.min .. " players"
+        return false, BMX.L("needs %d players", self.def.min)
     end
     self.state, self.beganAt = "running", CurTime()
     self.dirty = true
     hook.Run("BMX_GameStarted", self)
+    G.Announce(self, G.JoinLine(self) or BMX.L("%s has begun: %s.", BMX.T(self.name), G.Names(self)))
     if self.OnBegin then self:OnBegin() end
     return true
 end
@@ -122,6 +151,7 @@ function Base:Snapshot()
     return {
         id = self.id, name = self.name, state = self.state,
         left = self:Clock(), msg = self.msg or "", rows = self:Rows(),
+        parts = self.msg ~= nil and self.msg == self.msgOf and self.msgParts or nil,
     }
 end
 function Base:Rows() return {} end
@@ -129,8 +159,13 @@ function Base:Rows() return {} end
 --------------------------------------------------------------------------
 -- Registration and the running game
 --------------------------------------------------------------------------
--- def = { name, min, max, lateJoin, new = function(game, opts) }. `new` fills
--- in the rules on a game that already has Base methods; it returns nothing.
+-- def = { name, about, min, max, lateJoin, methods }. `about` is its line in /games;
+-- `methods` are the rules, over the Base ones. Optional:
+--   on()          false = not played on this server now: in no list, and not started
+--   ready(opts)   false and why, when it cannot start (a time trial with no course)
+--   takes         "/<id> <word>" may name something (opts.arg); g:SetArg(word) changes it
+--                 while the lobby is open
+--   noBot         the trick bot has no idea how to play it
 function G.Register(id, def)
     def.id = id
     G.defs[id] = def
@@ -148,23 +183,71 @@ local function newGame(id, opts)
     return g
 end
 
+function G.Names(g)
+    local names = {}
+    for _, p in ipairs(g.players) do names[#names + 1] = p:Nick() end
+    return table.concat(names, ", ")
+end
+
+-- TELL THE SERVER. To everybody who is not in the game: its own players hear it from
+-- Base:Say. A game's first line has to wait for AnnounceEvery since the last game's,
+-- so somebody opening and leaving lobbies cannot fill the chat with them; the lines
+-- after it (it began, who won) are one each and go with the first. A game that never
+-- got its first line stays between its players. Returns whether it was said.
+function G.Announce(g, pattern, ...)
+    if not g.announced then
+        local now = CurTime()
+        if now < (G.nextAnnounce or 0) then return false end
+        g.announced, G.nextAnnounce = true, now + G.AnnounceEvery
+    end
+    local to = {}
+    for _, p in ipairs(player.GetAll()) do
+        if not p:IsBot() and not g:Has(p) then to[#to + 1] = p end
+    end
+    BMX.Tell(to, pattern, ...)
+    return true
+end
+
+-- How to get into it, or nil when nobody can any more.
+function G.JoinLine(g)
+    if g.state == "lobby" then
+        local left = math.max(1, math.ceil(g.lobbyUntil - CurTime()))
+        if IsValid(g.host) then
+            return BMX.L("%s opened a game of %s. Type /join to play: it begins in %d seconds.",
+                g.host:Nick(), BMX.T(g.name), left)
+        end
+        return BMX.L("There is a lobby open for %s. Type /join to play: it begins in %d seconds.", BMX.T(g.name), left)
+    end
+    if g.state == "running" and g.def.lateJoin then
+        return BMX.L("%s has begun. Type /join to get in.", BMX.T(g.name))
+    end
+end
+
 function G.Start(id, host, opts)
     if G.active and G.active.state ~= "done" then
-        return nil, "a " .. G.active.name .. " game is already on (bmx_game_status)"
+        return nil, BMX.L("a %s game is already on (/games)", BMX.T(G.active.name))
     end
+    if not G.Offered(id) then return nil, BMX.L("no such game: %s", tostring(id)) end
+    local def = G.defs[id]
+    if def.ready then
+        local ok, why = def.ready(opts or {})
+        if not ok then return nil, why end
+    end
+    -- The last one is over and still showing its result: its HUDs, gates and bots go now.
+    if G.active then G.Retire(G.active) end
     local g = newGame(id, opts)
-    if not g then return nil, "no such game: " .. tostring(id) end
     G.active = g
     if g.OnCreate then g:OnCreate() end
     if IsValid(host) then g.host = host; g:Join(host) end
-    g:Say("lobby open: bmx_game_join to play. The host runs bmx_game_start again to begin.")
+    g:Say("lobby open. It begins in %d seconds, or when you type /%s again.", G.LobbyTime, id)
+    G.Announce(g, G.JoinLine(g))
     g.dirty = true
     return g
 end
 
 function G.Join(ply)
     local g = G.active
-    if not g or g.state == "done" then return false, "no game to join (bmx_game_start)" end
+    if not g or g.state == "done" then return false, BMX.L("no game to join: /games lists them") end
     return g:Join(ply)
 end
 
@@ -186,6 +269,8 @@ end
 --------------------------------------------------------------------------
 local lastSend = 0
 
+-- Everything here is the same for every player. What is one rider's own (the lap clock
+-- of a time trial) goes to them by itself, when it happens and not once a second.
 local function snapshotTo(g)
     local json = util.TableToJSON(g:Snapshot())
     for _, p in ipairs(g.players) do
@@ -229,10 +314,17 @@ function G.Think()
     if not g then return end
     local now = CurTime()
 
+    -- Opened too soon after the last one to be told: as soon as it may be, for as long
+    -- as somebody could still join.
+    if not g.announced and now >= (G.nextAnnounce or 0) then
+        local line = G.JoinLine(g)
+        if line then G.Announce(g, line) end
+    end
+
     if g.state == "lobby" and now >= g.lobbyUntil then
         local ok, why = g:Begin()
         if not ok then
-            g:Say("cancelled: " .. tostring(why))
+            g:Say("cancelled: %s", BMX.T(why))
             retire(g)
             return
         end
@@ -267,50 +359,92 @@ end)
 hook.Add("BMX_ComboBanked", "BMX.Games", function(ply, chain, total)
     local g = G.active
     if not g or g.state ~= "running" or not g:Has(ply) or not g.OnCombo then return end
-    if not G.Counts(ply, IsValid(ply) and ply.BMXBike or nil) then return end
+    if not G.Counts(ply, (BMX.Scores.VehicleOf(ply))) then return end
     g:OnCombo(ply, chain, total)
     g.dirty = true
 end)
 
--- A crash is a bail in SKATE. BMX_Crash is the engine-side hook (bike, ply,
--- reason, severity); it may be vetoed by another listener, so this only reads.
-hook.Add("BMX_Crash", "BMX.Games", function(bike, ply)
+-- A crash is a bail in SKATE. BMX_Crashed, not BMX_Crash: that one asks whether the
+-- crash may happen, and another addon can answer no, so a letter given from it could
+-- be for a crash that never was.
+local function bailed(ply)
     local g = G.active
     if not g or g.state ~= "running" or not g:Has(ply) or not g.OnBail then return end
     g:OnBail(ply)
     g.dirty = true
-end)
+end
+hook.Add("BMX_Crashed", "BMX.Games", function(_, ply) bailed(ply) end)
+-- The skates have no bike to crash: a skater's bail has its own hook.
+hook.Add("BMX_WornBailed", "BMX.Games", function(ply) bailed(ply) end)
 
 hook.Add("PlayerDisconnected", "BMX.Games", function(ply) G.Leave(ply) end)
 
 --------------------------------------------------------------------------
 -- Commands
 --------------------------------------------------------------------------
-local function reply(ply, msg)
-    if IsValid(ply) then ply:ChatPrint("[BMX] " .. msg) else print("[BMX] " .. msg) end
-end
+-- A player, or the server console in English. The reason a function gave for refusing is
+-- itself a line (BMX.L), and is said as it is: reply(ply, why).
+local function reply(ply, pattern, ...) BMX.Tell(ply, pattern, ...) end
 
--- A bot for SKATE: the same one bmx_bot_spawn makes, put where the host looks.
+-- A bot for SKATE: the same one bmx_bot_spawn makes, put where the host looks, on what
+-- the host is on, so that the one can match the other (sv_botride.lua). A host on foot
+-- gets it on a BMX.
 local function spawnBotFor(host)
-    if not (BMX.Bot and BMX.Bot.Spawn) then return nil, "no trick bot on this server" end
+    if not (BMX.Bot and BMX.Bot.Spawn) then return nil, BMX.L("no trick bot on this server") end
+    local on, id = BMX.Scores.VehicleOf(host)
+    local ride, cannot = "stock", nil
+    if IsValid(on) then ride, cannot = BMX.Bot.RideFor(id) end
+    if not ride then
+        return nil, BMX.L("%s. Get on a bike or a skateboard and type /skate bot again", BMX.T(cannot))
+    end
     local at, yaw = Vector(0, 0, 0), 0
     if IsValid(host) then
         local tr = host:GetEyeTrace()
         if tr.Hit then at = tr.HitPos end
         yaw = host:EyeAngles().y
     end
-    local b, err = BMX.Bot.Spawn(at + Vector(0, 120, 0), yaw)
+    local b, err = BMX.Bot.Spawn(at + Vector(0, 120, 0), yaw, ride)
     if not b then return nil, err end
     b.show = false                       -- it plays; it does not put on its show
     b.ply.BMXGameBot = true
     return b
 end
 
-concommand.Add("bmx_game_start", function(ply, _, args)
-    local id = string.lower(args[1] or "")
+local function ids()
+    local out = {}
+    for k in pairs(G.defs) do if G.Offered(k) then out[#out + 1] = k end end
+    table.sort(out)
+    return out
+end
+
+local function seatBot(g, host)
+    local b, err = spawnBotFor(host)
+    if not b then reply(host, "no bot: %s", BMX.T(err)) return end
+    g.guests = { b.ply }
+    g:Join(b.ply)
+end
+
+local NO_BOT = "you may not seat a bot (needs the \"BMX - Bot\" privilege)"
+local NOT_FOR_BOTS = "the trick bot does not play this one: SKATE is its game (/skate bot)"
+
+-- `arg` is what was typed after the game, for one that takes something.
+function G.CmdStart(ply, id, bot, arg)
     local g = G.active
-    -- The host running it again begins the lobby early.
+    -- A bot opponent is a bot spawn, so it needs the same privilege.
+    local botOk = not bot or BMX.Can(ply, "BMX - Bot")
+    -- The host running it again begins the lobby early, or seats the bot they did not
+    -- ask for the first time.
     if g and g.state == "lobby" and IsValid(ply) and g.host == ply and (id == "" or id == g.id) then
+        if bot and not g.guests then
+            if not botOk then return reply(ply, NO_BOT) end
+            if g.def.noBot then return reply(ply, NOT_FOR_BOTS) end
+            return seatBot(g, ply)
+        end
+        if arg and g.SetArg then
+            local ok, why = g:SetArg(arg)
+            if not ok then reply(ply, why) end
+            return
+        end
         local ok, why = g:Begin()
         if not ok then reply(ply, why) end
         return
@@ -319,48 +453,76 @@ concommand.Add("bmx_game_start", function(ply, _, args)
         reply(ply, "games are admin-only here (bmx_games_admin_only)")
         return
     end
-    if not G.defs[id] then
-        local names = {}
-        for k in pairs(G.defs) do names[#names + 1] = k end
-        table.sort(names)
-        reply(ply, "usage: bmx_game_start " .. table.concat(names, "|"))
+    if not G.Offered(id) then
+        if G.defs[id] and G.defs[id].offLine then reply(ply, G.defs[id].offLine)
+        else reply(ply, "usage: bmx_game_start %s", table.concat(ids(), "|")) end
         return
     end
-    -- A bot opponent is a bot spawn, so it needs the same privilege.
-    if args[2] == "bot" and not BMX.Can(ply, "BMX - Bot") then
-        reply(ply, "you may not seat a bot (needs the \"BMX - Bot\" privilege)")
+    if bot and G.defs[id].noBot then return reply(ply, NOT_FOR_BOTS) end
+    if not botOk then
+        reply(ply, NO_BOT)
         return
     end
-    local game, err = G.Start(id, ply)
+    local game, err = G.Start(id, ply, G.defs[id].takes and { arg = arg } or nil)
     if not game then reply(ply, err) return end
-    if args[2] == "bot" then
-        local b, berr = spawnBotFor(ply)
-        if b then
-            game.guests = { b.ply }
-            game:Join(b.ply)
-        else reply(ply, "no bot: " .. tostring(berr))
-        end
-    end
-end)
+    if bot then seatBot(game, ply) end
+end
 
-concommand.Add("bmx_game_join", function(ply)
+function G.CmdJoin(ply)
     if not IsValid(ply) then return end
     local ok, why = G.Join(ply)
     if not ok then reply(ply, why) end
-end)
+end
 
-concommand.Add("bmx_game_leave", function(ply)
+function G.CmdLeave(ply)
     if not IsValid(ply) then return end
     if not G.Leave(ply) then reply(ply, "you are not in a game") else clearFor(ply) end
-end)
+end
 
-concommand.Add("bmx_game_status", function(ply)
+function G.CmdStatus(ply)
     local g = G.active
-    if not g then reply(ply, "no game is on. bmx_game_start skate|attack|mambo") return end
-    local names = {}
-    for _, p in ipairs(g.players) do names[#names + 1] = p:Nick() end
-    reply(ply, string.format("%s (%s): %s", g.name, g.state, table.concat(names, ", ")))
-    for _, r in ipairs(g:Rows()) do reply(ply, "  " .. r.name .. "  " .. (r.text or "")) end
+    if not g then reply(ply, "no game is on. /games lists them (bmx_game_start %s)", table.concat(ids(), "|")) return end
+    reply(ply, "%s (%s): %s", BMX.T(g.name), BMX.T(g.state), G.Names(g))
+    for _, r in ipairs(g:Rows()) do reply(ply, "  %s  %s", r.name, BMX.T(r.text or "")) end
+end
+
+-- /games: what there is to play, a line on each, and what is on now.
+function G.CmdList(ply)
+    reply(ply, "Games. Type one to open a lobby:")
+    for _, id in ipairs(ids()) do
+        local def = G.defs[id]
+        if def.about then reply(ply, "  /%s  %s: %s", id, BMX.T(def.name), BMX.T(def.about))
+        else reply(ply, "  /%s  %s", id, BMX.T(def.name)) end
+    end
+    if IsValid(ply) and adminOnly:GetBool() and not ply:IsAdmin() then
+        reply(ply, "Only admins open one here; anyone may /join.")
+    end
+    local g = G.active
+    if g and g.state ~= "done" then
+        local name, who = BMX.T(g.name), G.Names(g)
+        if g:Has(ply) then reply(ply, "On now: %s, %s (/leave to drop out)", name, who)
+        elseif G.JoinLine(g) then reply(ply, "On now: %s, %s (/join to get in)", name, who)
+        else reply(ply, "On now: %s, %s", name, who) end
+    end
+end
+
+concommand.Add("bmx_game_start", function(ply, _, args)
+    local bot = args[2] == "bot"
+    G.CmdStart(ply, string.lower(args[1] or ""), bot, not bot and args[2] or nil)
+end)
+concommand.Add("bmx_game_join", function(ply) G.CmdJoin(ply) end)
+concommand.Add("bmx_game_leave", function(ply) G.CmdLeave(ply) end)
+concommand.Add("bmx_game_status", function(ply) G.CmdStatus(ply) end)
+
+-- The chat door (sh_games.lua). The line itself is not shown: it is a command.
+hook.Add("PlayerSay", "BMXMode.Games", function(ply, text)
+    local c = G.ParseChat(text)
+    if not c then return end
+    if c.cmd == "start" then G.CmdStart(ply, c.id, c.bot, c.arg)
+    elseif c.cmd == "join" then G.CmdJoin(ply)
+    elseif c.cmd == "leave" then G.CmdLeave(ply)
+    else G.CmdList(ply) end
+    return ""
 end)
 
 --------------------------------------------------------------------------
@@ -370,14 +532,16 @@ end)
 --------------------------------------------------------------------------
 function G.Timed(id, def)
     def.methods = def.methods or {}
+    -- Only SKATE tells the bot what to do: in one of these it would sit there with a 0.
+    def.noBot = true
     local M = def.methods
 
     function M:OnCreate() self.totals = {} end
     function M:OnJoin(ply) self.totals[ply] = self.totals[ply] or 0 end
     function M:OnBegin()
         self.endsAt = CurTime() + def.seconds
-        self.msg = "go!"
-        self:Say(def.blurb .. " " .. def.seconds .. " seconds.")
+        self:SetMsg("go!")
+        self:Say("%s %d seconds.", BMX.T(def.blurb), def.seconds)
     end
     function M:Clock()
         if self.state == "running" then return math.max(0, self.endsAt - CurTime()) end
@@ -415,7 +579,8 @@ function G.Timed(id, def)
             local result = { ranking = rank }
             -- Nobody scored is not a win.
             if top and top.v > 0 and not (rank[2] and rank[2].v == top.v) then result.winner = top.ply end
-            self.msg = top and top.v > 0 and (top.name .. ": " .. math.floor(top.v)) or "no score"
+            if top and top.v > 0 then self:SetMsg("%s: %s", top.name, tostring(math.floor(top.v)))
+            else self:SetMsg("no score") end
             self:Finish(result)
         end
     end
@@ -431,3 +596,4 @@ end
 include("games/skate.lua")
 include("games/attack.lua")
 include("games/mambo.lua")
+include("games/trial.lua")

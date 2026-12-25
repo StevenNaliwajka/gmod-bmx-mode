@@ -3,8 +3,8 @@
 
     BMX (Mode): the gamemode for the BMX vehicle addon. Sandbox underneath (the
     spawn menu, the physgun, the park-piece tool all still work), plus what a
-    BMX server plays: the games (SKATE, Trick Attack, Combo Mambo), personal
-    bests and the leaderboard, and the trick bot.
+    BMX server plays: the games (SKATE, Trick Attack, Combo Mambo, Time
+    Trial), personal bests and the leaderboard, and the trick bot.
 
     THE THREE PIECES, and which owns what:
 
@@ -30,10 +30,10 @@ GM.Author  = "naliwajka"
 GM.Website = "https://www.naliwajka.com/"
 
 BMXMode = BMXMode or {}
-BMXMode.Version = "1.0.3"
+BMXMode.Version = "1.1.0"
 
 -- The addon's version this gamemode was written against: the games listen to
--- BMX_TrickLanded / BMX_ComboEnded / BMX_Crash, the bot drives BMX.Launch.
+-- BMX_TrickLanded / BMX_ComboBanked / BMX_Crashed, the bot drives BMX.Launch.
 BMXMode.NeedsAddon = "1.1.0"
 
 function BMXMode.AddonReady()
@@ -42,25 +42,32 @@ function BMXMode.AddonReady()
 end
 
 local SHARED = {
+    "sh_text.lua",       -- first: text in the player's language, plain English on an addon before 1.5
     "sh_settings.lua",   -- the mode's settings rows and its privilege, in the addon's menu
+    "sh_trial.lua",      -- time trials: what a course, a gate and a run are
+    "sh_games.lua",      -- what a chat line asks of the games (/games, /skate, /join...)
 }
 
 local SERVER_FILES = {
     "sv_scores.lua",     -- personal bests + leaderboard; listens to the addon's public hooks
     "sv_bot.lua",        -- a bot rider that does tricks (bmx_bot_spawn)
     "sv_board_bot.lua",  -- ...and its skateboard tricks (needs the addon's G23 skateboard; inert without it)
+    "sv_botride.lua",    -- what the bot can ride, and which tricks a vehicle can do
     "sv_botnav.lua",     -- the bot routed on the addon's navmesh (BMX.Nav): paths, ramps, runways
     "sv_botmap.lua",     -- the bot on the map as it is: its ramp faces and ledges, and the show it can host
     "sv_botavatar.lua",  -- the bot's picture (bmx_bot_avatar) and the join card
     "sv_autoride.lua",   -- the addon's auto ride (O), driven by the bot's brain on the player's own bike
-    "sv_games.lua",      -- SKATE, Trick Attack, Combo Mambo (loads games/*)
+    "sv_trial.lua",      -- the map's time-trial courses: marking them out, keeping them
+    "sv_games.lua",      -- SKATE, Trick Attack, Combo Mambo, Time Trial (loads games/*)
     "sv_tidy.lua",       -- anything spawned and left untouched for bmx_idle_cleanup seconds is removed
     "sv_test_cases.lua", -- the bot's cases for the addon's headless suite (bmx_test bot_*)
 }
 
 local CLIENT_FILES = {
+    "lang/zh_cn.lua",    -- Simplified Chinese (a draft) for the gamemode's own text
     "cl_scores.lua",     -- after the addon's cl_hud: it borrows that file's fonts
     "cl_games.lua",
+    "cl_trial.lua",      -- a time trial's gates in the world, and the lap clock
     "cl_botavatar.lua",  -- the bot's picture on every scoreboard, and the join card
 }
 

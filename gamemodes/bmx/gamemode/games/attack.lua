@@ -11,6 +11,7 @@
 BMX.Games.Timed("attack", {
     name = "Trick Attack", min = 1, max = 8, lateJoin = true, seconds = 120,
     blurb = "Biggest total wins.",
+    about = "two minutes, every trick counts, the biggest total wins.",
     onTrick = function(total, points) return total + points end,
     onCombo = function(total, chain) return total + (chain.bonus or 0) end,
 })

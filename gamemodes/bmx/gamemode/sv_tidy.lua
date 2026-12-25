@@ -22,6 +22,12 @@
     ...SWEP) and anything handed to cleanup.Add (the toolgun, bmx_spawn, the
     rental machine). Map entities are never tracked, and neither are
     constraints themselves or parented parts (they go with what they hang on).
+
+    WHAT AN ADMIN PUTS UP TO STAY is not tracked either, because nobody touches it
+    even while it is in use: the fixtures (T.Lasting: the leaderboard sign, the filmer
+    cam, the rental machine), and a park brought in as a whole by bmx_park_load or
+    bmx_park_preset. A park piece placed by hand is still a spawn like any other: to
+    keep a park built that way, save it and load it.
 ----------------------------------------------------------------------------]]
 
 BMXMode = BMXMode or {}
@@ -33,6 +39,13 @@ T.REACH = 16    -- u: how close to something counts as touching it
 
 local idle = CreateConVar("bmx_idle_cleanup", "120", bit.bor(FCVAR_ARCHIVE, FCVAR_NOTIFY, FCVAR_REPLICATED),
     "BMX (Mode): remove anything a player spawned once nobody has touched it for this many seconds (0 = never).")
+
+-- Classes that stay until somebody removes them. Another addon's fixture is one line:
+--     BMXMode.Tidy.Lasting.my_sign = true
+T.Lasting = T.Lasting or {}
+T.Lasting.bmx_leaderboard = true
+T.Lasting.bmx_filmer_cam  = true
+T.Lasting.bmx_rental      = true
 
 T.Tracked = T.Tracked or {}     -- ent -> { owner, last, pos }
 T.Held = T.Held or {}           -- ent -> true while in a physgun or gravity gun
@@ -46,6 +59,7 @@ end
 
 function T.Track(ent, ply)
     if not IsValid(ent) or ent:IsPlayer() or T.Tracked[ent] then return end
+    if T.LoadingPark or T.Lasting[ent:GetClass()] then return end
     if isConstraint(ent) or IsValid(ent:GetParent()) then return end
     T.Tracked[ent] = { owner = ply, last = CurTime(), pos = ent:GetPos() }
 end
@@ -124,8 +138,8 @@ function T.Sweep()
         SafeRemoveEntity(ent)
     end
     for ply, n in pairs(told) do
-        ply:ChatPrint(string.format("[BMX] cleared %d thing%s you spawned: nobody touched %s for %d seconds.",
-            n, n == 1 and "" or "s", n == 1 and "it" or "them", math.floor(limit)))
+        BMX.Tell(ply, n == 1 and "cleared %d thing you spawned: nobody touched it for %d seconds."
+            or "cleared %d things you spawned: nobody touched them for %d seconds.", n, math.floor(limit))
     end
     return #gone
 end
@@ -150,6 +164,23 @@ if cleanup and not T.cleanupWrapped then
         T.Track(ent, ply)
         return add(ply, kind, ent, ...)
     end
+end
+
+-- A WHOLE PARK. The addon builds a saved park and a preset through one function,
+-- BMX.Park.Spawn, and hands every piece to cleanup.Add as the admin's (so their undo
+-- and cleanup have it). Nothing is tracked while that runs. The flag comes down even
+-- when a piece throws, or nothing would be cleared for the rest of the map.
+local P = BMX.Park
+if P and P.Spawn and P.Spawn ~= T.parkSpawn then
+    local spawn = P.Spawn
+    T.parkSpawn = function(...)
+        T.LoadingPark = true
+        local ok, placed, skipped = pcall(spawn, ...)
+        T.LoadingPark = false
+        if not ok then error(placed, 0) end
+        return placed, skipped
+    end
+    P.Spawn = T.parkSpawn
 end
 
 --------------------------------------------------------------------------

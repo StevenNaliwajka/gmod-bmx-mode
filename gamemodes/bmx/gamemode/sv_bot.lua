@@ -1734,9 +1734,7 @@ function Bot.Perform(b, name, done)
         r.last = ok and "landed" or ("missed: " .. tostring(why))
         b:say(name .. ": " .. r.last)
         if not b.quiet and ok and IsValid(b.ply) then
-            for _, p in ipairs(player.GetHumans()) do
-                p:ChatPrint(string.format("[BMX] %s landed a %s!", b.ply:Nick(), name))
-            end
+            BMX.Tell(player.GetHumans(), "%s landed a %s!", b.ply:Nick(), name)
         end
         -- Parked, not left with the trick's last keys held: with nothing
         -- after it (bmx_bot_trick, a SKATE turn) the bike circled on a
@@ -2061,10 +2059,19 @@ hook.Add("PlayerSetModel", "BMX.Bot.Model", function(ply)
     end
 end)
 
+-- On `bikeId`, or the stock bike when none is named. One it cannot ride is refused with
+-- the reason: it used to come on a stock bike whatever was asked for.
 function Bot.Spawn(at, yaw, bikeId)
-    if #player.GetAll() >= game.MaxPlayers() then return nil, "no free player slot" end
+    bikeId = string.lower(bikeId or "stock")
+    local ok, cannot = Bot.CanRide(BMX.Vehicles[bikeId])
+    if not ok then return nil, cannot end
+    if #player.GetAll() >= game.MaxPlayers() then
+        -- a solo game has the one slot, and "no free slot" told its player nothing to do about it
+        return nil, game.SinglePlayer() and BMX.L("bots need a multiplayer game: start one with 2 or more players")
+            or BMX.L("no free player slot")
+    end
     local ply = player.CreateNextBot(cvName:GetString())
-    if not IsValid(ply) then return nil, "could not create a bot" end
+    if not IsValid(ply) then return nil, BMX.L("could not create a bot") end
     local model = cvModel:GetString()
     if model ~= "" and util.IsValidModel(model) then
         ply.BMXBotModel = model
@@ -2072,9 +2079,8 @@ function Bot.Spawn(at, yaw, bikeId)
     elseif model ~= "" then
         ErrorNoHalt("[BMX] bmx_bot_model " .. model .. " is not mounted on this server; default model used\n")
     end
-    local class = BMX.ClassFor(bikeId or "stock") or "bmx_base"
-    local bike = ents.Create(class)
-    if not IsValid(bike) then ply:Kick("no bike") return nil, "could not create the bike" end
+    local bike = ents.Create(BMX.ClassFor(bikeId))
+    if not IsValid(bike) then ply:Kick("no bike") return nil, BMX.L("could not create the bike") end
     bike:SetPos(at + Vector(0, 0, BMX.RestHeight(bike:Cfg()) + 0.5))
     bike:SetAngles(Angle(0, yaw or 0, 0))
     bike:Spawn()
@@ -2104,8 +2110,7 @@ concommand.Add("bmx_bot_spawn", function(ply, _, args)
         if IsValid(s) then at = s:GetPos() end
     end
     local b, err = Bot.Spawn(at, yaw, args[1])
-    local msg = b and ("[BMX] " .. b.ply:Nick() .. " is riding") or ("[BMX] no bot: " .. tostring(err))
-    if IsValid(ply) then ply:ChatPrint(msg) else print(msg) end
+    if b then BMX.Tell(ply, "%s is riding", b.ply:Nick()) else BMX.Tell(ply, "no bot: %s", BMX.T(err)) end
 end)
 
 -- A bot rider gone: its brain, the bot player and the bike it was given.
@@ -2125,8 +2130,7 @@ concommand.Add("bmx_bot_trick", function(ply, _, args)
     if not allowed(ply) then return end
     local name = table.concat(args, " ")
     if not Bot.Tricks[name] then
-        local m = "[BMX] tricks: " .. table.concat(Bot.TrickList, ", ")
-        if IsValid(ply) then ply:ChatPrint(m) else print(m) end
+        BMX.Tell(ply, "tricks: %s", table.concat(Bot.TrickList, ", "))
         return
     end
     for _, b in pairs(Bot.brains) do

@@ -70,3 +70,23 @@ T.test("spawn icons: every spawnable entry has a 128x128 PNG picture", function(
     end
     T.eq(#missing, 0, "no 128x128 picture in materials/entities: " .. table.concat(missing, ", "))
 end)
+
+-- The scores window's vehicle list is a menu too: every row shows a picture that exists,
+-- in the addon's materials or in this repository's.
+T.test("spawn icons: every row of the scores window's vehicle list has a 128x128 picture", function()
+    local F = require("lib.fixture")
+    local cl = F.client((select(2, F.server())))
+    local rows = cl.env.BMX.Scores.Filters()
+    T.ok(#rows > #cl.env.BMX.BikeIDs(), "every vehicle, the worn ones and the whole-table row")
+    local missing, skates = {}, false
+    for _, f in ipairs(rows) do
+        skates = skates or f.id == "skates"
+        local file = (f.icon or ""):match("^entities/(.+%.png)$") or "none"
+        local w, h = pngSize(gmod.ROOT .. "/materials/entities/" .. file)
+        if not w then w, h = pngSize(ICONS .. file) end
+        if w ~= 128 or h ~= 128 then missing[#missing + 1] = f.name end
+        T.ok(f.name ~= f.id, "a name, not an id: " .. f.name)
+    end
+    T.eq(#missing, 0, "no picture for: " .. table.concat(missing, ", "))
+    T.ok(skates, "the skates are in the list")
+end)

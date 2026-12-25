@@ -9,5 +9,6 @@
 BMX.Games.Timed("mambo", {
     name = "Combo Mambo", min = 1, max = 8, lateJoin = true, seconds = 60,
     blurb = "Best single combo wins.",
+    about = "one minute, only your single best combo counts.",
     onCombo = function(best, chain, total) return math.max(best, total) end,
 })

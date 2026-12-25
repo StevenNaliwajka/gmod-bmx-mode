@@ -453,6 +453,22 @@ T.test("auto: a bot never takes the last free player slot", function()
     T.eq(#E.player.GetAll(), max - 1, "one slot still free")
 end)
 
+T.test("a single player game says why it has no bot, and what to do", function()
+    local sv = F.server()
+    local E, a = sv.env, admin(sv)
+    E.game.MaxPlayers = function() return 1 end
+    local single = false
+    E.game.SinglePlayer = function() return single end
+    local b, why = E.BMX.Bot.Spawn(a:GetPos(), 0)
+    T.eq(b, nil, "a full server: no bot")
+    T.eq(tostring(E.BMX.T(why)), "no free player slot", "and it says so")
+    single = true
+    b, why = E.BMX.Bot.Spawn(a:GetPos(), 0)
+    T.eq(b, nil, "a solo game: no bot")
+    T.ok(tostring(E.BMX.T(why)):find("start one with 2 or more players", 1, true), "and it says how to have one")
+    T.eq(#bots(sv), 0, "nobody was added")
+end)
+
 T.test("remove: bmx_bot_remove kicks every bot rider and takes their bikes and ramps", function()
     local sv = F.server()
     local E = sv.env

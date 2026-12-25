@@ -106,6 +106,21 @@ T.test("settings: the mode's rows are in the addon's one list, and a string save
     T.eq(sv.env.GetConVar("bmx_bot_name"):GetString(), "Quagmire", "string back")
 end)
 
+T.test("settings: the time trial's switches are in the menu, off as shipped, and agree with their convars", function()
+    local sv = F.server()
+    local cl = F.client(sv.world)
+    for name, env in pairs({ bmx_trials = sv.env, bmx_trial_minutes = sv.env, bmx_trial_gates = cl.env }) do
+        local S = env.BMX.Settings
+        local row = S.Get(name)
+        T.ok(row, name .. " is described")
+        local cv = env.GetConVar(name)
+        T.ok(cv, name .. " exists")
+        T.eq(cv:GetDefault(), S.ToConVar(row, row.default), name .. ": one default")
+    end
+    T.eq(sv.env.GetConVar("bmx_trials"):GetBool(), false, "off")
+    T.eq(cl.env.BMX.Trial.On(), false, "and a client knows it")
+end)
+
 T.test("gamemode: BMX (Mode) derives sandbox and loads on top of the addon", function()
     local sv = F.server()
     T.eq(sv.gamemode.Name, "BMX (Mode)", "named")

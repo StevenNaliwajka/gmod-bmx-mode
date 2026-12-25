@@ -44,6 +44,40 @@ T.test("scores: a landed trick sets the bests it carries, and tells the rider", 
     T.eq(S.Personal(ply, "grind", "stock"), 2.25, "grind seconds")
 end)
 
+-- The skates have no entity: the addon hands the hooks the player where a bike's trick
+-- has its bike, and every skate score was filed as a stock BMX one.
+T.test("scores: a skater's tricks, grinds, airs and combos are filed under skates, not the stock bike", function()
+    local sv, E, S = setup()
+    local ply = sv:player("Skater")
+    local w = E.BMX.Worn.Equip(ply, "skates")
+    T.ok(w, "on skates")
+    -- Through the addon's own scoring for a wearer, the way a landing does it.
+    w.proxy:AwardTricks({ { name = "Soul Grind", count = 1, points = 200, grind = 2.5 } })
+    w.proxy:AwardTricks({ { name = "360", count = 1, points = 250, air = 0.8 } })
+    E.BMX.ComboEnd(w.proxy, true)
+    local paid = S.Personal(ply, "trick", "skates")
+    T.ok(paid and paid >= 250, "best trick on skates: " .. tostring(paid))
+    T.eq(S.Personal(ply, "grind", "skates"), 2.5, "the grind")
+    T.eq(S.Personal(ply, "air", "skates"), 0.8, "the air")
+    T.ok(S.Personal(ply, "combo", "skates"), "the banked combo")
+    for _, stat in ipairs(S.Stats) do
+        T.eq(S.Personal(ply, stat, "stock"), nil, "nothing on the stock bike: " .. stat)
+    end
+    T.eq(#S.Top("trick", "skates"), 1, "and it is on the skates' table")
+
+    -- Getting on a bike closes the skates' chain while the player has both: it is theirs.
+    E.BMX.ComboAdd(w.proxy, { { name = "Soul Grind", points = 5000 }, { name = "360", points = 5000 } })
+    local bike = F.bike(sv)
+    ply.BMXBike = bike
+    E.BMX.Worn.Unequip(ply)
+    T.eq(S.Personal(ply, "combo", "stock"), nil, "not the bike's combo")
+    T.ok(S.Personal(ply, "combo", "skates") >= 10000, "the skates'")
+
+    -- And on the bike it is the bike's again.
+    E.hook.Run("BMX_ComboBanked", ply, { n = 2 }, 700)
+    T.eq(S.Personal(ply, "combo", "stock"), 700, "a bike's combo stays the bike's")
+end)
+
 T.test("scores: a lower or equal result is not a new best", function()
     local sv, E, S = setup()
     local bike = F.bike(sv)
@@ -246,4 +280,185 @@ T.test("scores: the client panel, the banner and the sign's data load and read t
     T.ok(saw, "the NEW BEST banner is drawn")
     T.eq(cl.env.BMX.Scores.Format("air", 2.5), "2.50 s", "seconds")
     T.eq(cl.env.BMX.Scores.Format("trick", 1234567), "1,234,567 pts", "points, with commas")
+end)
+
+--------------------------------------------------------------------------
+-- A table per vehicle: the signs and the panel do not share one
+--------------------------------------------------------------------------
+-- A client whose requests really go to the server and back, paced by its clock. Returns
+-- the client, a `step(seconds)` that runs `think` every tenth of one, and what was asked.
+local function link(sv, ply)
+    local cl = F.client(sv.world)
+    cl.localPlayer, sv.localPlayer = ply, ply
+    local seen, asked = #sv.world.wire, {}
+    local function step(secs, think)
+        for _ = 1, math.floor(secs * 10 + 0.5) do
+            sv.world.time = sv.world.time + 0.1
+            think()
+            while seen < #sv.world.wire do
+                seen = seen + 1
+                local m = sv.world.wire[seen]
+                if m.name == "bmx_scores_req" then
+                    asked[#asked + 1] = m.items[1].value
+                    sv:deliver(m)
+                elseif m.name == "bmx_scores" or m.name == "bmx_newbest" then
+                    cl:deliver(m)
+                end
+            end
+        end
+    end
+    return cl, step, asked
+end
+
+-- The sign's own client code on a stand-in entity: the harness makes entities on the
+-- server only, and has no 3D2D.
+local function sign(cl, bike)
+    local V = cl.env.Vector
+    local pos = cl.localPlayer:GetPos()
+    cl.env.cam.Start3D2D = cl.env.cam.Start3D2D or function() end
+    cl.env.cam.End3D2D = cl.env.cam.End3D2D or function() end
+    return setmetatable({
+        GetPos = function() return pos end,
+        GetStat = function() return "trick" end,
+        GetBike = function() return bike end,
+        DrawModel = function() end,
+        OBBMins = function() return V(-24, -36, -2) end,
+        OBBMaxs = function() return V(24, 36, 2) end,
+        LocalToWorld = function(_, v) return pos + v end,
+        LocalToWorldAngles = function(_, a) return a end,
+    }, { __index = cl.env.scripted_ents.Get("bmx_leaderboard") })
+end
+
+local function drawn(cl, e)
+    cl.texts = {}
+    e:Draw()
+    return table.concat(cl.texts, "|")
+end
+
+T.test("scores: two signs on different vehicles and an every-vehicle one each show their own table", function()
+    local sv, E, S = setup()
+    local ply = sv:player("Reader")
+    S.Record(sv:player("Roadie"), "road", "trick", 700)
+    S.Record(sv:player("Stocker"), "stock", "trick", 300)
+    S.Record(sv:player("Skater"), "skates", "trick", 100)
+    local cl, step, asked = link(sv, ply)
+    local signs = { sign(cl, "road"), sign(cl, "stock"), sign(cl, "") }
+    local function think() for _, s in ipairs(signs) do s:Think() end end
+    step(5, think)
+    for _ = 1, 3 do
+        local a, b, c = drawn(cl, signs[1]), drawn(cl, signs[2]), drawn(cl, signs[3])
+        T.ok(a:find("Roadie") and not a:find("Stocker"), "the road sign: " .. a)
+        T.ok(b:find("Stocker") and not b:find("Roadie"), "the stock sign: " .. b)
+        T.ok(c:find("Roadie") and c:find("Stocker") and c:find("Skater"), "every vehicle: " .. c)
+        step(15, think)
+    end
+    T.ok(#asked <= 3 * 3 + 1, "about three requests every 20 s, not one a second: " .. #asked)
+    T.eq(#cl.errors, 0, table.concat(cl.errors, " | "))
+end)
+
+T.test("scores: a sign for a vehicle the server does not have shows every vehicle, and does not ask for ever", function()
+    local sv, E, S = setup()
+    local ply = sv:player("Reader")
+    S.Record(sv:player("Roadie"), "road", "trick", 700)
+    local cl, step, asked = link(sv, ply)
+    local odd = sign(cl, "hoverbike")
+    step(15, function() odd:Think() end)
+    T.eq(#asked, 1, "asked once in 15 s")
+    T.ok(drawn(cl, odd):find("Roadie"), "and it has something to show")
+end)
+
+T.test("scores: a new best makes every table stale, and the ones on show are asked for again", function()
+    local sv, E, S = setup()
+    local ply = sv:player("Reader")
+    S.Record(ply, "road", "trick", 700)
+    local cl, step, asked = link(sv, ply)
+    local signs = { sign(cl, "road"), sign(cl, "") }
+    local function think() for _, s in ipairs(signs) do s:Think() end end
+    step(4, think)
+    T.eq(#asked, 2, "one each")
+    E.hook.Run("BMX_TrickLanded", ply, { name = "Backflip", points = 900 }, 900,
+        F.bike(sv, "bmx_road"))
+    step(4, think)
+    T.eq(#asked, 4, "and both again at once, not 20 s later")
+    T.ok(drawn(cl, signs[1]):find("900 pts"), "the vehicle's")
+    T.ok(drawn(cl, signs[2]):find("900 pts"), "and the every-vehicle one")
+end)
+
+-- There is no vgui offline: a panel that takes any call and keeps what matters.
+local function fakeVgui(cl)
+    local made = {}
+    cl.env.vgui = { Create = function(class, parent)
+        local p = { class = class, parent = parent, lines = {} }
+        function p:SetText(t) self.text = t end
+        function p:SetImage(i) self.image = i end
+        function p:SetSize(w, h) self.w, self.h = w, h end
+        function p:Clear() self.lines = {} end
+        function p:AddLine(...) self.lines[#self.lines + 1] = { ... } end
+        function p:AddColumn(n) self.column = n return { SetFixedWidth = function() end } end
+        function p:IsValid() return not self.gone end
+        function p:Remove() self.gone = true end
+        function p:IsHovered() return false end
+        made[#made + 1] = setmetatable(p, { __index = function(_, k)
+            if type(k) == "string" and k:match("^[A-Z]") and k ~= "Think" and k ~= "Paint" then
+                return function() end
+            end
+        end })
+        return p
+    end }
+    return made
+end
+
+T.test("scores: the panel narrows to a vehicle by picture and name, skates too, and keeps its own table", function()
+    local sv, E, S = setup()
+    local ply = sv:player("Reader")
+    S.Record(sv:player("Roadie"), "road", "trick", 700)
+    S.Record(sv:player("Skater"), "skates", "trick", 100)
+    local cl, step = link(sv, ply)
+    local made = fakeVgui(cl)
+    cl.env.BMX.Scores.OpenPanel()
+
+    -- The rows: a picture each, the name painted, and the click.
+    local rows, tricks, thinkers = {}, nil, {}
+    for _, p in ipairs(made) do
+        if p.class == "DButton" then
+            cl.texts = {}
+            p:Paint(200, 48)
+            rows[cl.texts[1]] = p
+        end
+        if p.class == "DImage" then p.parent.pic = p.image end
+        if p.class == "DListView" and p.column == "Best trick" then tricks = p end
+        if rawget(p, "Think") then thinkers[#thinkers + 1] = p end
+    end
+    T.ok(rows["Every vehicle"] and rows["Road Bike"] and rows["Inline skates"], "named, not ids, the skates too")
+    T.eq(rows["Inline skates"].pic, "entities/weapon_bmx_skates.png", "with the picture")
+
+    local road = sign(cl, "road")
+    local function think() road:Think() for _, p in ipairs(thinkers) do p:Think() end end
+    step(3, think)
+    T.eq(#tricks.lines, 2, "every vehicle: both riders")
+    -- Picked while the pace is busy: it is not lost, it comes when its turn does.
+    rows["Inline skates"]:DoClick()
+    T.eq(#tricks.lines, 0, "nothing of another vehicle's while it waits")
+    step(3, think)
+    T.eq(#tricks.lines, 1, "the skates' table")
+    T.eq(tricks.lines[1][2], "Skater", "its rider")
+    step(30, think)
+    T.eq(tricks.lines[1][2], "Skater", "and the sign behind it does not change it")
+    T.ok(drawn(cl, road):find("Roadie"), "nor it the sign")
+    T.eq(#cl.errors, 0, table.concat(cl.errors, " | "))
+end)
+
+T.test("scores: a sign is set to a vehicle by id, and an unknown one is said and not passed over", function()
+    local sv, E = setup()
+    local ply = sv:player("Admin")
+    ply._admin, ply._superadmin = true, true
+    local e = E.ents.Create("bmx_leaderboard")
+    e:Spawn()
+    ply._eyeTrace = { Hit = true, Entity = e }
+    sv:command("bmx_leaderboard_set", ply, "trick", "Skates")
+    T.eq(e:GetStat() .. " " .. e:GetBike(), "trick skates", "any case")
+    T.eq(#(ply._chat or {}), 0, "nothing to say about it")
+    sv:command("bmx_leaderboard_set", ply, "all", "hoverbike")
+    T.eq(e:GetBike(), "", "every vehicle")
+    T.ok((ply._chat or {})[1] and ply._chat[1]:find("no such vehicle: hoverbike", 1, true), "and told so")
 end)

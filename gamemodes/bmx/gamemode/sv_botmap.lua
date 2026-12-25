@@ -1036,16 +1036,15 @@ Bot.mapOrigList = Bot.mapOrigList or origList
 function Bot.TrickListFor(bike)
     local list = Bot.mapOrigList(bike)
     if list ~= Bot.TrickList then return list end           -- a board runs its own
-    local full = {}
-    for _, n in ipairs(list) do full[#full + 1] = n end
-    for _, n in ipairs(Bot.PoseTricks) do full[#full + 1] = n end
+    -- Only what this vehicle can do: a city bike has no front brake to stoppie on.
+    local full = Bot.KnownFor(IsValid(bike) and bike.Bike and bike:Bike() or nil)
     if Bot.PropsAllowed() then return full end
     local cat = M.cat and M.cat.map == game.GetMap() and M.cat or nil
     if not cat then M.Get() return full end                  -- not looked yet: everything, once
     local cfg = IsValid(bike) and bike.Cfg and bike:Cfg() or BMX.Config
     local out = {}
     for _, n in ipairs(full) do if M.CanHost(n, cat, cfg) then out[#out + 1] = n end end
-    return #out > 0 and out or list
+    return #out > 0 and out or full
 end
 
 -- The show waits for the look round the map (a few seconds, once per map)

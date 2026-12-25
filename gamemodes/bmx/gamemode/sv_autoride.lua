@@ -19,10 +19,11 @@
                   that ends by itself (its bike gone, bmx_bot_remove) tells
                   the addon, so the HUD and the keys agree
 
-    It only takes what the bot can ride: bikes with the bike's controls
-    (BMX, road bike, fixie, city bike, the e-bikes) and the skateboard. Not
-    during a game a player is in: a game counts a scripted rider for nothing,
-    and their turns would go by.
+    It only takes what the bot can ride (sv_botride.lua): bikes with the bike's
+    controls (BMX, road bike, fixie, city bike, the e-bikes) and the skateboard,
+    and its show there is the tricks that vehicle can do. Not during a game a
+    player is in: a game counts a scripted rider for nothing, and their turns
+    would go by.
 
     Nothing an auto ride lands is scored: the rider is scripted, and
     BMX.Scores.Counts says no to a scripted rider.
@@ -35,13 +36,9 @@ if not (Bot and Bot.Attach and Bot.Detach) then return end
 local AutoRide = {}
 Bot.AutoRide = AutoRide
 
--- The input maps (the addon's sh_vehicles.lua and friends) the bot's brain
--- knows how to drive.
-AutoRide.Maps = { bike = true, road = true, bike_rearonly = true, ebike = true, board = true }
-
+-- What the bot can ride, asked of the one list everything asks (sv_botride.lua).
 function AutoRide.CanRide(bike)
-    local map = BMX.InputMapFor and BMX.InputMapFor(bike)
-    return map ~= nil and AutoRide.Maps[map.id] == true
+    return (Bot.CanRide(IsValid(bike) and bike.Bike and bike:Bike() or nil))
 end
 
 local function inGame(ply)
@@ -52,9 +49,9 @@ local function inGame(ply)
 end
 
 hook.Add("BMX_AutoRideStart", "BMXMode.AutoRide", function(ply, bike)
-    if Bot.brains[ply] then return false, "the bot is already riding for you" end
-    if not AutoRide.CanRide(bike) then return false, "the auto rider cannot ride this one" end
-    if inGame(ply) then return false, "not during a game" end
+    if Bot.brains[ply] then return false, BMX.L("the bot is already riding for you") end
+    if not AutoRide.CanRide(bike) then return false, BMX.L("the auto rider cannot ride this one") end
+    if inGame(ply) then return false, BMX.L("not during a game") end
     local b = Bot.Attach(ply, bike, { quiet = true, home = bike:GetPos() })
     b.autoRide = true
     b.show = true

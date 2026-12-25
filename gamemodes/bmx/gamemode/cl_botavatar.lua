@@ -132,7 +132,7 @@ function A.Card(ply, nick)
             draw.RoundedBox(6, pad + 4, pad, s, s, Color(60, 66, 80))
         end
         draw.SimpleText(nick, "BMXBotCardName", pad + 4 + s + 12, h * 0.5 - 2, color_white, TEXT_ALIGN_LEFT, TEXT_ALIGN_BOTTOM)
-        draw.SimpleText("rolled into the park on a BMX", "BMXBotCardLine", pad + 4 + s + 12, h * 0.5 + 4,
+        draw.SimpleText(BMX.L("rolled into the park"), "BMXBotCardLine", pad + 4 + s + 12, h * 0.5 + 4,
             Color(190, 200, 210), TEXT_ALIGN_LEFT, TEXT_ALIGN_TOP)
     end
     function card:Think()
@@ -147,6 +147,11 @@ end
 net.Receive("bmx_bot_joined", function()
     local ply = net.ReadEntity()
     local nick = net.ReadString()
-    chat.AddText(Color(80, 200, 120), nick, Color(230, 230, 230), " rolled into the park on a BMX.")
+    -- The name has its own colour, so the line is taken apart where it stands.
+    local grey = Color(230, 230, 230)
+    local before, after = BMX.L("%s rolled into the park."):match("^(.-)%%s(.*)$")
+    if not before then before, after = "", " rolled into the park." end
+    if before ~= "" then chat.AddText(grey, before, Color(80, 200, 120), nick, grey, after)
+    else chat.AddText(Color(80, 200, 120), nick, grey, after) end
     A.Get(function() A.Card(ply, nick) end)
 end)

@@ -30,17 +30,20 @@ concommand.Add("bmx_leaderboard_set", function(ply, _, args)
     if not IsValid(ply) or not ply:IsAdmin() then return end
     local e = ply:GetEyeTrace().Entity
     if not IsValid(e) or e:GetClass() ~= "bmx_leaderboard" then
-        ply:ChatPrint("[BMX] look at a leaderboard sign first")
+        BMX.Tell(ply, "look at a leaderboard sign first")
         return
     end
     local stat = args[1] or "all"
     local ok = stat == "all"
     for _, s in ipairs(BMX.Scores.Stats) do if s == stat then ok = true end end
     if not ok then
-        ply:ChatPrint("[BMX] stat: all, " .. table.concat(BMX.Scores.Stats, ", "))
+        BMX.Tell(ply, "stat: all, %s", table.concat(BMX.Scores.Stats, ", "))
         return
     end
     e:SetStat(stat == "all" and "" or stat)
-    local bike = args[2] or ""
+    local bike = string.lower(args[2] or "")
+    if bike ~= "" and not BMX.Bikes[bike] then
+        BMX.Tell(ply, "no such vehicle: %s. The sign shows every vehicle.", bike)
+    end
     e:SetBike(BMX.Bikes[bike] and bike or "")
 end)
