@@ -51,8 +51,10 @@ local function registered()
     return byLength
 end
 
--- How it was ridden, how many and how two are joined: not tricks.
-local GLUE = { ["switch"] = true, ["fakie"] = true, ["nollie"] = true, ["to"] = true, ["late"] = true }
+-- How it was ridden, how many and how two are joined: not tricks. Nor is "grind" on its own:
+-- the bot's list has a "50-50 Grind", which the addon pays as a "50-50".
+local GLUE = { ["switch"] = true, ["fakie"] = true, ["nollie"] = true, ["to"] = true, ["late"] = true,
+               ["grind"] = true }
 
 -- The registered names in a scored one, sorted, and whether that was all of it.
 function Bot.TrickParts(name)

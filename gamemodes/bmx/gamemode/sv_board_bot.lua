@@ -53,11 +53,23 @@ end
 
 local function isBoard(b) return B.IsBoard and B.IsBoard(b.bike) end
 
+-- STEERING A BOARD DOWN A LINE, for rideLine's `extra`. The bike's gains (Brain:steerLean) are
+-- too quick for a deck that has to lean before it turns: at 175 u/s it wove 5 degrees either
+-- side twice a second, and popped turning. Softer both ways: the heading, and the line itself.
+local function boardLine(b, dir)
+    local yaw = math.deg(math.atan2(dir.y, dir.x))
+    return function(_, _, lateral)
+        local err = math.AngleDifference(yaw - math.Clamp(lateral * 0.35, -12, 12), b:yaw())
+        local w = b:st().angVel
+        return { lean = math.Clamp(-err / 60 + (w and math.deg(w.z) or 0) / 260, -1, 1) }
+    end
+end
+
 -- Up to `speed` along a clear run, returns the direction.
 local function rollUp(b, speed)
     local dir, len = b:openRun(700)
     if not dir or len < 500 then return nil, "no room" end
-    local ok, why = b:rideLine(b.bike:GetPos(), dir, speed, function() return b:speed() >= speed - 8 end, 10)
+    local ok, why = b:rideLine(b.bike:GetPos(), dir, speed, function() return b:speed() >= speed - 8 end, 10, boardLine(b, dir))
     if not ok then return nil, why end
     return dir
 end
@@ -112,6 +124,12 @@ T["50-50 Grind"] = function(b)
     if not isBoard(b) then return false, "not a skateboard" end
     local dir, len = b:openRun(1100)
     if not dir or len < 900 then return false, "no room" end
+    -- Rolling along the run first, and the rail laid on the line the board is then on: it may
+    -- have had to turn onto the run, 25 units to one side of it.
+    local turned, no = b:rideLine(b.bike:GetPos(), dir, 90, function()
+        return b:speed() > 60 and math.abs(math.AngleDifference(dir:Angle().y, b:yaw())) < 4
+    end, 6, boardLine(b, dir))
+    if not turned then return false, no end
     local start = b.bike:GetPos()
     local ground = start - Vector(0, 0, BMX.RestHeight(b.bike:Cfg()))
     local e = b:layRail("Crank Grind", ground + dir * 700, dir)
@@ -120,32 +138,52 @@ T["50-50 Grind"] = function(b)
     local railStart = (lo + hi) * 0.5 - dir * (math.abs((hi - lo):Dot(dir)) * 0.5)
     local speed = 170
     local t0 = CurTime()
-    local pressed, armed = nil, false
-    local ok, why = b:rideLine(start, dir, speed, function(along)
-        if b:st().grind then return true end
-        local rel = b.bike:GetPos() - railStart
-        local toRail = -rel:Dot(dir)                       -- units before the rail starts
-        -- Release a full crouch about a third of a second of travel before it.
-        if not pressed and toRail < b:speed() * 0.36 + 12 then pressed = CurTime() return true end
-        return false
-    end, 12)
-    -- The approach above only rolls; the pop and the arm are driven here, on the
-    -- clock, from the moment `pressed` was set.
-    local tp = CurTime()
-    while b:riding() and not b:st().grind and CurTime() - tp < 3 do
-        local dt = CurTime() - (pressed or tp)
-        if not pressed then pressed = CurTime() end
-        b:set({ throttle = 0.15 })
-        if dt < 0.1 then board(b, { jump = true })          -- the crouch
-        elseif dt < 0.2 then board(b, {})                   -- the pop
-        else board(b, { jump = true }) end                  -- armed: SPACE in the air
+    -- A FULL CROUCH, AND THE RAIL MET ON THE WAY DOWN. The rail's top is 18 up. A tenth of a
+    -- second of crouch pops the board 12 and drove its nose into the rail's end: 60 misses in
+    -- 60 tries on a real server (2026-12-25). Held for all of crouchMax it goes 26. The middle
+    -- of the board comes over the rail's end just after the top of the pop, so the nose is
+    -- above it already and the trucks come down onto it.
+    local hold = B.Tune.crouchMax + 0.03
+    local g = physenv.GetGravity():Length()
+    local popV = B.PopSpeed(B.PopHeight(hold), g)
+    local fly = 1.1 * popV / g
+    local pressed
+    local line = boardLine(b, dir)
+    local ok, why = b:rideLine(start, dir, speed, function()
+        local toRail = (railStart - b.bike:GetPos()):Dot(dir)
+        local v = b:speed()
+        if not pressed and toRail < v * hold + (v + popV * B.Tune.popForward) * fly then pressed = CurTime() end
+        if pressed then board(b, { jump = true }) end           -- the crouch, still steering
+        return pressed and CurTime() - pressed >= hold
+    end, 12, function(t, along, lateral)
+        -- Straight for the last of the crouch: what it is turning at as it pops, it goes on
+        -- turning at in the air, and a board 20 degrees off the rail stands on it.
+        if pressed and CurTime() - pressed > hold * 0.5 then return { lean = 0 } end
+        return line(t, along, lateral)
+    end)
+    if not ok then
+        board(b, {})
+        return false, why
+    end
+    -- The pop: SPACE up until the board has left the ground, then down again, which arms the grind.
+    local tp, flown = CurTime(), false
+    while b:riding() and not b:st().grind and CurTime() - tp < 1.5 do
+        flown = flown or not b:st().grounded
+        if flown and b:st().grounded and CurTime() - tp > 0.3 then break end      -- down beside it
+        b:set({})
+        board(b, { jump = flown })
         tick()
     end
+    if not b:st().grind then why = "came down off the rail" end
+    -- Along it, the meter held near the middle, and popped off just before its end (SPACE up):
+    -- ridden off the end, the back half of the board catches on it, stops dead and tips over.
+    local railLen = math.abs((hi - lo):Dot(dir))
     local tg = CurTime()
     while b:st().grind and CurTime() - tg < 6 do
         local m = b:st().board and b:st().board.meter or 0
+        local left = railLen - (b.bike:GetPos() - railStart):Dot(dir)
         b:set({})
-        board(b, { jump = true, side = m > 0.1 and -1 or (m < -0.1 and 1 or 0) })
+        board(b, { jump = left > 12 + b:speed() * 0.03, side = m > 0.1 and -1 or (m < -0.1 and 1 or 0) })
         tick()
     end
     board(b, {})

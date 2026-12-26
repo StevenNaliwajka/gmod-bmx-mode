@@ -125,6 +125,8 @@ T.test("botride: a scored name is taken apart into the tricks in it", function()
     T.eq(parts("Kickflip Deluxe"), "kickflip?", "somebody else's trick is not a kickflip")
     T.ok(Bot.SameTrick("Superman Backflip", "Backflip Superman"), "either way round")
     T.ok(not Bot.SameTrick("Backflip", "Frontflip"), "two tricks")
+    T.ok(Bot.SameTrick("50-50 Grind", "50-50"), "the board's 50-50, as the bot lists it and as it is paid")
+    T.ok(Bot.SameTrick("50-50 Grind", "Switch 50-50") and not Bot.SameTrick("50-50 Grind", "Boardslide"), "and no other grind")
 end)
 
 T.test("botride: can this vehicle do that trick: yes, no, and no idea", function()
