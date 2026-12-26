@@ -163,6 +163,27 @@ T.test("botmap: the run at a ledge closes on it from the floor side and lands it
     T.near(g.top, 20, 0.01, "a 20 u kerb")
 end)
 
+T.test("botmap: with no way there on the mesh, a spot on another level is not a choice", function()
+    local sv = F.server()
+    local E, M = sv.env, sv.env.BMX.Bot.Map
+    local brain = { bike = { GetPos = function() return E.Vector(0, 0, 0) end } }
+    local below = { key = "below", p = E.Vector(500, 0, -3550) }
+    local near, far = { key = "near", p = E.Vector(900, 0, 60) }, { key = "far", p = E.Vector(4000, 0, 0) }
+    local function choose(list) return M.Pick(brain, list, function() return 0 end, function(it) return it.p end) end
+    M.stats = {}
+    T.eq(choose({ below, far, near }), near, "the nearest on its own level, not the nearest of all")
+    T.eq(choose({ below }), nil, "nothing on its level: nothing")
+    -- The least used of those it can ride to, whatever the others' record.
+    M.Stat("near").used = 1
+    T.eq(choose({ below, near, far }), far, "round the park: the least used")
+    M.Stat("far").used = 2
+    T.eq(choose({ below, near, far }), near, "a spot never used on another level holds nothing up")
+    -- A way there on the mesh is a way there, at any height.
+    brain.pickByPath = function(_, list) return list[1] end
+    sv.env.BMX.Bot.NavReady = function() return true end
+    T.eq(choose({ below }), below, "with a path, the level does not matter")
+end)
+
 --------------------------------------------------------------------------
 -- The show this map can host
 --------------------------------------------------------------------------

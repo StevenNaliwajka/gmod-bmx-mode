@@ -93,6 +93,7 @@ M.Config = {
     -- lane between ramps, come at from the open floor) last. Up to 40 deg
     -- the grind takes.
     grindWays   = { { 9, 720 }, { 9, 560 }, { 18, 480 }, { 28, 450 }, { 34, 340, 100 }, { 38, 300, 80 } },
+    levelMost   = 400,   -- u up or down a spot with no way there on the mesh may be
     budget      = 0.004, -- s of a tick the scan may use
 }
 
@@ -627,9 +628,25 @@ local function pick(b, list, score, at)
         local p = b:pickByPath(fresh, score, at)
         if p then return p end
     end
+    -- NO WAY THERE ON THE MESH TO ANY OF THEM: the straight way, and only to what is on
+    -- the bot's own level. BMX's remesh round a park piece had meshed a floor hidden under
+    -- gm_flatgrass, and a peg grind set off for a ledge 3550 u below it
+    -- (bot_double_peg_grind, 2026-12-26).
     local here = b.bike:GetPos()
-    table.sort(fresh, function(p, q) return score(p) - here:Distance(at(p)) * 0.05 > score(q) - here:Distance(at(q)) * 0.05 end)
-    return fresh[1]
+    local level = {}
+    least = math.huge
+    for _, it in ipairs(list) do
+        if abs(at(it).z - here.z) <= M.Config.levelMost then
+            level[#level + 1] = it
+            least = min(least, M.Stat(it.key).used)
+        end
+    end
+    local best, bestS
+    for _, it in ipairs(level) do
+        local s = score(it) - here:Distance(at(it)) * 0.05
+        if M.Stat(it.key).used <= least and (not bestS or s > bestS) then best, bestS = it, s end
+    end
+    return best
 end
 M.Pick = pick
 
